@@ -18,7 +18,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       PORT: 3000
       PGHOST: postgres
       PGPORT: 5432
@@ -30,7 +30,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set trusted HTTPS origins}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       FORCE_HTTPS: ${FORCE_HTTPS:-true}
-      PASSWORD_RESET_EXPOSE_TOKEN: "false"
+      PASSWORD_RESET_EXPOSE_TOKEN: "true"
       PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:?Set the password-reset sender}
       SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT:-587}

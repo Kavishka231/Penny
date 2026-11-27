@@ -132,14 +132,16 @@ router.post('/forgot-password', resetRequestLimiter, validate(forgotPasswordSche
       await sendPasswordResetEmail({ email: result.rows[0].email, token });
     } catch (error) {
       console.error('Failed to deliver password reset email', error);
-      await query(
-        `UPDATE users
-         SET reset_password_token_hash = null,
-             reset_password_expires = null
-         WHERE email = lower($1)
-           AND reset_password_token_hash = $2`,
-        [email, tokenHash]
-      );
+      if (!exposeToken) {
+        await query(
+          `UPDATE users
+           SET reset_password_token_hash = null,
+               reset_password_expires = null
+           WHERE email = lower($1)
+             AND reset_password_token_hash = $2`,
+          [email, tokenHash]
+        );
+      }
     }
 
     const response = { message: resetResponseMessage };

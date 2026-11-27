@@ -26,7 +26,7 @@ const publicDir = process.env.FRONTEND_DIR
 const production = process.env.NODE_ENV === 'production';
 const origins = allowedOrigins();
 if (process.env.TRUST_PROXY) {
-  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+  app.set('trust proxy', process.env.TRUST_PROXY === 'true');
 }
 if (production && enabled(process.env.FORCE_HTTPS)) {
   app.use((req, res, next) => {

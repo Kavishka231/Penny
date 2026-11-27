@@ -118,6 +118,17 @@ function refreshRecurringCategoryOptions() {
   select.innerHTML = '<option value="">Uncategorized</option>' + categoryOptions(type);
 }
 
+function resetRecurringForm() {
+  const form = document.querySelector('#recurring-form');
+  form.reset();
+  form.elements.id.value = '';
+  document.querySelector('[name="startDate"]').value = today;
+  document.querySelector('[name="frequency"]').value = 'monthly';
+  refreshRecurringCategoryOptions();
+  document.querySelector('#cancel-recurring-edit-btn').classList.add('hidden');
+  form.querySelector('button[type="submit"]').textContent = 'Add recurring';
+}
+
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (!(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
@@ -365,6 +376,7 @@ async function loadRecurringTransactions() {
       <td>${escapeHtml(formatDate(row.next_run_date, state.dateFormat))}</td>
       <td>${row.is_active ? 'Active' : 'Paused'}</td>
       <td class="table-actions">
+        <button class="ghost" data-recurring-edit="${escapeHtml(row.id)}">Edit</button>
         <button class="ghost" data-recurring-toggle="${escapeHtml(row.id)}">${row.is_active ? 'Pause' : 'Resume'}</button>
         <button class="ghost" data-recurring-delete="${escapeHtml(row.id)}">Delete</button>
       </td>
@@ -471,6 +483,7 @@ document.querySelector('#recurring-form').addEventListener('submit', async (even
   event.preventDefault();
   const form = event.currentTarget;
   const stopLoading = setLoading(event.submitter, 'Saving...');
+  const editing = Boolean(form.elements.id.value);
   const data = recurringPayload(new FormData(form));
   const result = document.querySelector('#recurring-result');
   result.classList.remove('error');
@@ -480,12 +493,12 @@ document.querySelector('#recurring-form').addEventListener('submit', async (even
     return;
   }
   try {
-    await api('/recurring', { method: 'POST', body: JSON.stringify(data) });
-    form.reset();
-    document.querySelector('[name="startDate"]').value = today;
-    document.querySelector('[name="frequency"]').value = 'monthly';
-    refreshRecurringCategoryOptions();
-    result.textContent = 'Recurring transaction added successfully.';
+    await api(editing ? `/recurring/${form.elements.id.value}` : '/recurring', {
+      method: editing ? 'PUT' : 'POST',
+      body: JSON.stringify(data)
+    });
+    resetRecurringForm();
+    result.textContent = editing ? 'Recurring transaction updated successfully.' : 'Recurring transaction added successfully.';
     await loadRecurringTransactions();
   } catch (error) {
     result.classList.add('error');
@@ -496,23 +509,52 @@ document.querySelector('#recurring-form').addEventListener('submit', async (even
 });
 
 document.querySelector('#recurring-table').addEventListener('click', async (event) => {
+  const editButton = event.target.closest('[data-recurring-edit]');
   const toggleButton = event.target.closest('[data-recurring-toggle]');
   const deleteButton = event.target.closest('[data-recurring-delete]');
+
+  if (editButton) {
+    const recurring = state.recurringTransactions.find((row) => String(row.id) === editButton.dataset.recurringEdit);
+    if (!recurring) return;
+    const form = document.querySelector('#recurring-form');
+    form.elements.id.value = recurring.id;
+    form.elements.description.value = recurring.description;
+    form.elements.amount.value = recurring.amount;
+    form.elements.type.value = recurring.type;
+    refreshRecurringCategoryOptions();
+    form.elements.categoryId.value = recurring.category_id || '';
+    form.elements.frequency.value = recurring.frequency;
+    form.elements.startDate.value = recurring.start_date.slice(0, 10);
+    form.elements.endDate.value = recurring.end_date ? recurring.end_date.slice(0, 10) : '';
+    form.querySelector('button[type="submit"]').textContent = 'Update recurring';
+    document.querySelector('#cancel-recurring-edit-btn').classList.remove('hidden');
+    setView('recurring');
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
 
   if (toggleButton) {
     const recurring = state.recurringTransactions.find((row) => String(row.id) === toggleButton.dataset.recurringToggle);
     if (!recurring) return;
-    await api(`/recurring/${recurring.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ is_active: !recurring.is_active })
-    });
-    await loadRecurringTransactions();
+    try {
+      await api(`/recurring/${recurring.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_active: !recurring.is_active })
+      });
+      await loadRecurringTransactions();
+    } catch (error) {
+      setStatus('#recurring-result', error.message, true);
+    }
     return;
   }
 
   if (deleteButton) {
-    await api(`/recurring/${deleteButton.dataset.recurringDelete}`, { method: 'DELETE' });
-    await loadRecurringTransactions();
+    try {
+      await api(`/recurring/${deleteButton.dataset.recurringDelete}`, { method: 'DELETE' });
+      await loadRecurringTransactions();
+    } catch (error) {
+      setStatus('#recurring-result', error.message, true);
+    }
   }
 });
 
@@ -554,13 +596,8 @@ document.querySelector('#transaction-form').addEventListener('submit', async (ev
 });
 
 document.querySelector('#cancel-recurring-edit-btn').addEventListener('click', () => {
-  const form = document.querySelector('#recurring-form');
-  form.reset();
-  document.querySelector('[name="startDate"]').value = today;
-  document.querySelector('[name="frequency"]').value = 'monthly';
-  refreshRecurringCategoryOptions();
-  document.querySelector('#cancel-recurring-edit-btn').classList.add('hidden');
-  form.querySelector('button[type="submit"]').textContent = 'Add recurring';
+  resetRecurringForm();
+  setStatus('#recurring-result', '');
 });
 
 document.querySelector('#transaction-table').addEventListener('click', async (event) => {
@@ -765,16 +802,27 @@ document.querySelector('#csv-form').addEventListener('submit', async (event) => 
 });
 
 document.querySelector('#export-btn').addEventListener('click', async () => {
-  const response = await fetch('/api/reports/transactions.csv', {
-    credentials: 'include'
-  });
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'penny-transactions.csv';
-  link.click();
-  URL.revokeObjectURL(url);
+  const stopLoading = setLoading(document.querySelector('#export-btn'), 'Exporting...');
+  try {
+    const response = await fetch('/api/reports/transactions.csv', {
+      credentials: 'include'
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || 'Export failed');
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'penny-transactions.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    setStatus('#transaction-status', error.message, true);
+  } finally {
+    stopLoading();
+  }
 });
 
 async function loadProfile() {

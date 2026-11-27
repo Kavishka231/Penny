@@ -48,16 +48,16 @@
               <button type="submit" data-mode="register" class="secondary">Register</button>
             </div>
             <p id="auth-error" class="error"></p>
-            <details class="forgot-panel">
-              <summary>Forgot password?</summary>
-              <input id="reset-email" type="email" placeholder="Account email">
-              <button type="button" id="prepare-reset-btn" class="secondary">Prepare reset link</button>
-              <input id="reset-token" placeholder="Reset token">
-              <input id="reset-new-password" type="password" minlength="8" placeholder="New password">
-              <button type="button" id="reset-password-btn">Reset password</button>
-              <p id="reset-result" class="status-message"></p>
-            </details>
           </form>
+          <details class="forgot-panel">
+            <summary>Forgot password?</summary>
+            <input id="reset-email" type="email" placeholder="Account email" autocomplete="email">
+            <button type="button" id="prepare-reset-btn" class="secondary">Prepare reset link</button>
+            <input id="reset-token" placeholder="Reset token">
+            <input id="reset-new-password" type="password" minlength="8" placeholder="New password" autocomplete="new-password">
+            <button type="button" id="reset-password-btn">Reset password</button>
+            <p id="reset-result" class="status-message"></p>
+          </details>
         </section>
 
         <section id="app-content" class="hidden">
