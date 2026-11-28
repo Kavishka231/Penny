@@ -1,4 +1,11 @@
 import { pool } from '../db.js';
+import {
+  advanceRecurring,
+  categoryBelongsToUser,
+  createRecurringTransaction,
+  getRecurringForUpdate,
+  listDueRecurring
+} from '../repositories/recurringRepository.js';
 
 function toDateString(value) {
   if (!value) return null;
@@ -37,22 +44,8 @@ export function getNextRunDate(currentDate, frequency, scheduleAnchor = currentD
 }
 
 export async function processDueRecurring(userId = null) {
-  const params = [];
-  let filter = '';
-
-  if (userId) {
-    params.push(userId);
-    filter = ' AND user_id = $1';
-  }
-
-  const due = await pool.query(
-    `SELECT id
-     FROM recurring_transactions
-     WHERE is_active = true
-       AND next_run_date <= CURRENT_DATE${filter}
-     ORDER BY next_run_date, id`,
-    params
-  );
+  const maxItems = Math.max(1, Number(process.env.RECURRING_WORKER_MAX_ITEMS || 100));
+  const due = await listDueRecurring(userId, maxItems);
 
   let createdCount = 0;
   const errors = [];
@@ -62,14 +55,7 @@ export async function processDueRecurring(userId = null) {
     try {
       await client.query('BEGIN');
 
-      const recurringResult = await client.query(
-        `SELECT *
-         FROM recurring_transactions
-         WHERE id = $1
-         FOR UPDATE`,
-        [row.id]
-      );
-      const recurring = recurringResult.rows[0];
+      const recurring = await getRecurringForUpdate(client, row.id);
 
       if (!recurring || !recurring.is_active || toDateString(recurring.next_run_date) > toDateString(new Date())) {
         await client.query('COMMIT');
@@ -77,11 +63,7 @@ export async function processDueRecurring(userId = null) {
       }
 
       if (recurring.category_id) {
-        const category = await client.query(
-          'SELECT id FROM categories WHERE id = $1 AND user_id = $2',
-          [recurring.category_id, recurring.user_id]
-        );
-        if (!category.rowCount) {
+        if (!(await categoryBelongsToUser(client, recurring.category_id, recurring.user_id))) {
           throw new Error('Recurring transaction category does not belong to its user');
         }
       }
@@ -94,30 +76,11 @@ export async function processDueRecurring(userId = null) {
       );
       const shouldDeactivate = recurring.end_date && nextRunDate > toDateString(recurring.end_date);
 
-      await client.query(
-        `INSERT INTO transactions (user_id, category_id, type, merchant, amount, transaction_date, notes, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'recurring')`,
-        [
-          recurring.user_id,
-          recurring.category_id,
-          recurring.type,
-          recurring.description,
-          recurring.amount,
-          currentRunDate,
-          null
-        ]
-      );
-
-      await client.query(
-        `UPDATE recurring_transactions
-         SET next_run_date = $2,
-             is_active = $3
-         WHERE id = $1`,
-        [recurring.id, nextRunDate, !shouldDeactivate]
-      );
+      const created = await createRecurringTransaction(client, recurring, currentRunDate);
+      await advanceRecurring(client, recurring.id, nextRunDate, !shouldDeactivate);
 
       await client.query('COMMIT');
-      createdCount += 1;
+      if (created) createdCount += 1;
     } catch (error) {
       await client.query('ROLLBACK');
       errors.push({ id: row.id, message: error.message });

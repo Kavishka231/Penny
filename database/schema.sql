@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   transaction_date DATE NOT NULL,
   notes TEXT,
   source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'csv', 'recurring')),
+  recurring_transaction_id INTEGER,
+  recurring_run_date DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   FOREIGN KEY (category_id, user_id) REFERENCES categories(id, user_id)
@@ -72,6 +74,12 @@ CREATE TABLE IF NOT EXISTS recurring_transactions (
   FOREIGN KEY (category_id, user_id) REFERENCES categories(id, user_id)
 );
 
+ALTER TABLE transactions
+  ADD CONSTRAINT transactions_recurring_transaction_id_fkey
+  FOREIGN KEY (recurring_transaction_id)
+  REFERENCES recurring_transactions(id)
+  ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -89,3 +97,16 @@ CREATE INDEX IF NOT EXISTS idx_budgets_user_month ON budgets(user_id, month);
 CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_recurring_next_run ON recurring_transactions(next_run_date) WHERE is_active = true;
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_active ON auth_sessions(user_id, expires_at) WHERE revoked_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_recurring_run
+  ON transactions(recurring_transaction_id, recurring_run_date)
+  WHERE recurring_transaction_id IS NOT NULL AND recurring_run_date IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+  worker_name TEXT PRIMARY KEY,
+  last_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_success_at TIMESTAMPTZ,
+  last_error_at TIMESTAMPTZ,
+  last_processed_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

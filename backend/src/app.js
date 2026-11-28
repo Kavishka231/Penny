@@ -74,7 +74,18 @@ app.use(express.urlencoded({ extended: true }));
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1');
-    res.json({ ok: true, name: 'Penny API', database: 'ready' });
+    const worker = await query(
+      `SELECT worker_name, last_success_at, last_error_at, updated_at
+       FROM worker_heartbeats
+       WHERE worker_name = $1`,
+      [process.env.WORKER_NAME || 'recurring-transactions']
+    );
+    res.json({
+      ok: true,
+      name: 'Penny API',
+      database: 'ready',
+      worker: worker.rows[0] || null
+    });
   } catch (_error) {
     res.status(503).json({ ok: false, name: 'Penny API', database: 'unavailable' });
   }

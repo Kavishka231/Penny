@@ -3,27 +3,30 @@
   "version": "1.0.0",
   "type": "module",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0"
+  },
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "start:worker": "node src/workers/recurringWorker.js",
     "migrate": "node src/migrate.js",
-    "test": "node --test --test-concurrency=1 test/critical-flows.test.js ../frontend/api-contract.test.js",
+    "test": "node --test --test-concurrency=1 test/critical-flows.test.js test/security-config.test.js ../frontend/api-contract.test.js",
     "test:browser": "node --test --test-concurrency=1 test/full-browser-flows.test.js test/password-reset-browser.test.js test/browser-contract.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
-    "csv-parse": "^5.5.6",
+    "csv-parse": "^7.0.3",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^8.6.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
-    "multer": "^2.2.0",
-    "node-cron": "^4.6.0",
-    "nodemailer": "^9.0.3",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.1",
     "pg": "^8.12.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "mailparser": "^3.9.14",
@@ -32,5 +35,8 @@
     "playwright-core": "^1.62.0",
     "smtp-server": "^3.19.2",
     "supertest": "^7.2.2"
+  },
+  "overrides": {
+    "qs": "^6.17.1"
   }
 }

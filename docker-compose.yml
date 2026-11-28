@@ -18,7 +18,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
       PGHOST: postgres
       PGPORT: 5432
@@ -30,7 +30,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set trusted HTTPS origins}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       FORCE_HTTPS: ${FORCE_HTTPS:-true}
-      PASSWORD_RESET_EXPOSE_TOKEN: "true"
+      PASSWORD_RESET_EXPOSE_TOKEN: ${PASSWORD_RESET_EXPOSE_TOKEN:-true}
       PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:?Set the password-reset sender}
       SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -54,6 +54,44 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["node", "src/workers/recurringWorker.js"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-penny}
+      PGUSER: ${POSTGRES_USER:-penny_app}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set a unique JWT_SECRET of at least 32 characters}
+      APP_BASE_URL: ${APP_BASE_URL:?Set the public application URL}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set trusted origins}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      FORCE_HTTPS: ${FORCE_HTTPS:-false}
+      PASSWORD_RESET_EXPOSE_TOKEN: ${PASSWORD_RESET_EXPOSE_TOKEN:-true}
+      PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:?Set the password-reset sender}
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD}
+      RECURRING_WORKER_INTERVAL_MS: ${RECURRING_WORKER_INTERVAL_MS:-60000}
+      RECURRING_WORKER_MAX_ITEMS: ${RECURRING_WORKER_MAX_ITEMS:-100}
+      WORKER_NAME: ${WORKER_NAME:-recurring-transactions}
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   backup:

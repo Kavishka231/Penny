@@ -5,7 +5,6 @@ import { query, withTransaction } from '../db.js';
 import { defaultCategories } from '../lib/defaultCategories.js';
 import { requireAuth, trustedRequestOrigin } from '../middleware/auth.js';
 import validate from '../middleware/validate.js';
-import { processDueRecurring } from '../services/recurringService.js';
 import {
   createResetToken,
   hashResetToken,
@@ -91,12 +90,6 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
 
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json({ error: 'Invalid email or password' });
-    }
-
-    try {
-      await processDueRecurring(user.id);
-    } catch (error) {
-      console.error('Failed to process recurring transactions during login', error);
     }
 
     await sendSession(res, { id: user.id, name: user.name, email: user.email });

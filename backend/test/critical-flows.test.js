@@ -1032,9 +1032,13 @@ test('processes a due recurring transaction exactly once per run date', async ()
     });
   assert.equal(recurring.status, 201, recurring.text);
 
-  const result = await processDueRecurring(primary.user.id);
-  assert.equal(result.createdCount, 1);
-  assert.deepEqual(result.errors, []);
+  const [first, second] = await Promise.all([
+    processDueRecurring(primary.user.id),
+    processDueRecurring(primary.user.id)
+  ]);
+  assert.equal(first.createdCount + second.createdCount, 1);
+  assert.deepEqual(first.errors, []);
+  assert.deepEqual(second.errors, []);
 
   const repeated = await processDueRecurring(primary.user.id);
   assert.equal(repeated.createdCount, 0);

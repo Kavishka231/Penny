@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0"
+  },
   "description": "Penny personal finance intelligence platform",
   "scripts": {
     "dev": "docker compose up --build",
