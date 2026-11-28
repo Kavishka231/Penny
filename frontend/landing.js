@@ -15,18 +15,24 @@ themeToggle?.addEventListener('click', () => {
 
 const siteHeader = document.querySelector('.site-header');
 let lastScrollY = window.scrollY;
+let scrollFrame = null;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 window.addEventListener('scroll', () => {
-  const currentScrollY = window.scrollY;
-  const scrollingDown = currentScrollY > lastScrollY;
+  if (scrollFrame !== null) return;
+  scrollFrame = window.requestAnimationFrame(() => {
+    const currentScrollY = window.scrollY;
+    const scrollingDown = currentScrollY > lastScrollY;
 
-  if (siteHeader && currentScrollY > 90) {
-    siteHeader.classList.toggle('header-hidden', scrollingDown);
-  } else {
-    siteHeader?.classList.remove('header-hidden');
-  }
+    if (siteHeader && currentScrollY > 90) {
+      siteHeader.classList.toggle('header-hidden', scrollingDown);
+    } else {
+      siteHeader?.classList.remove('header-hidden');
+    }
 
-  lastScrollY = currentScrollY;
+    lastScrollY = currentScrollY;
+    scrollFrame = null;
+  });
 }, { passive: true });
 
 // IntersectionObserver watches every reveal element and adds .active as it enters the viewport.
@@ -38,6 +44,10 @@ const revealElements = document.querySelectorAll(
 document.querySelectorAll('.feature-card, .insight-card').forEach((card, index) => {
   card.style.setProperty('--reveal-delay', `${index * 120}ms`);
 });
+
+if (reducedMotion) {
+  revealElements.forEach((element) => element.classList.add('active'));
+}
 
 const revealObserver = new IntersectionObserver((entries) => {
   entries.forEach((entry) => {
@@ -51,4 +61,6 @@ const revealObserver = new IntersectionObserver((entries) => {
   rootMargin: '0px 0px -60px 0px'
 });
 
-revealElements.forEach((element) => revealObserver.observe(element));
+if (!reducedMotion) {
+  revealElements.forEach((element) => revealObserver.observe(element));
+}
