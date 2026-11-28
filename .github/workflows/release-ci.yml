@@ -41,12 +41,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Apply migrations
         run: npm run migrate
@@ -67,3 +70,16 @@ jobs:
       - name: Validate production image
         working-directory: .
         run: docker build -f backend/Dockerfile .
+
+      - name: Validate Compose configuration
+        working-directory: .
+        env:
+          POSTGRES_PASSWORD: ci-password
+          JWT_SECRET: ci-jwt-secret-that-is-long-enough-for-tests
+          APP_BASE_URL: https://ci.example.test
+          ALLOWED_ORIGINS: https://ci.example.test
+          PASSWORD_RESET_FROM: Penny <no-reply@ci.example.test>
+          SMTP_HOST: smtp.example.test
+          SMTP_USER: ci-user
+          SMTP_PASSWORD: ci-password
+        run: docker compose config --quiet
