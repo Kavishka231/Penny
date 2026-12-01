@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { buildDatabasePoolOptions } from './databaseConfig.js';
 
 let Pool = pg.Pool;
 
@@ -36,16 +37,9 @@ if (process.env.NODE_ENV === 'test') {
   Pool = memoryDb.adapters.createPg().Pool;
 }
 
-const productionPoolOptions = process.env.DATABASE_URL
-  ? { connectionString: process.env.DATABASE_URL }
-  : {};
-if (process.env.DATABASE_SSL === 'true') {
-  productionPoolOptions.ssl = { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' };
-}
-
 export const pool = process.env.NODE_ENV === 'test'
   ? new Pool()
-  : new Pool(productionPoolOptions);
+  : new Pool(buildDatabasePoolOptions());
 
 export async function query(text, params) {
   return pool.query(text, params);
