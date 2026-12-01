@@ -12,12 +12,10 @@ const intervalMs = Math.max(
 );
 
 let stopping = false;
-let running = false;
+let activeRun;
 let timer;
 
 async function runOnce() {
-  if (running) return;
-  running = true;
   const startedAt = new Date();
   try {
     await updateWorkerHeartbeat({ workerName, startedAt });
@@ -58,9 +56,15 @@ async function runOnce() {
       console.error(JSON.stringify({ event: 'recurring_worker_heartbeat_error', error: heartbeatError.message }));
     });
     console.error(JSON.stringify({ event: 'recurring_worker_error', error: error.message }));
-  } finally {
-    running = false;
   }
+}
+
+function scheduleRun() {
+  if (activeRun) return activeRun;
+  activeRun = runOnce().finally(() => {
+    activeRun = undefined;
+  });
+  return activeRun;
 }
 
 async function shutdown(signal) {
@@ -68,6 +72,7 @@ async function shutdown(signal) {
   stopping = true;
   clearInterval(timer);
   console.log(`${signal} received; recurring worker shutting down`);
+  await activeRun;
   await pool.end();
   process.exit(0);
 }
@@ -77,7 +82,7 @@ process.once('SIGINT', () => shutdown('SIGINT'));
 
 validateProductionConfig();
 await runMigrations();
-await runOnce();
+await scheduleRun();
 timer = setInterval(() => {
-  if (!stopping) void runOnce();
+  if (!stopping) void scheduleRun();
 }, intervalMs);
