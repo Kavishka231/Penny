@@ -17,12 +17,7 @@ export function trustedRequestOrigin(req) {
   const origin = req.get('origin');
   if (!origin) return false;
 
-  const trustedOrigins = new Set(allowedOrigins());
-  if (process.env.APP_BASE_URL) {
-    trustedOrigins.add(process.env.APP_BASE_URL.replace(/\/$/, ''));
-  }
-  trustedOrigins.add(`${req.protocol}://${req.get('host')}`);
-  return trustedOrigins.has(origin);
+  return new Set(allowedOrigins()).has(origin);
 }
 
 export async function requireAuth(req, res, next) {
