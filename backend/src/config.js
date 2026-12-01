@@ -50,6 +50,18 @@ export function validateProductionConfig() {
     errors.push('PASSWORD_RESET_EXPOSE_TOKEN must be false in production');
   }
 
+  for (const name of [
+    'AUTH_RATE_LIMIT_WINDOW_MS',
+    'AUTH_LOGIN_RATE_LIMIT_MAX',
+    'AUTH_REGISTER_RATE_LIMIT_MAX',
+    'WORKER_HEARTBEAT_MAX_AGE_MS'
+  ]) {
+    if (process.env[name] !== undefined
+        && (!Number.isInteger(Number(process.env[name])) || Number(process.env[name]) <= 0)) {
+      errors.push(`${name} must be a positive integer`);
+    }
+  }
+
   if (errors.length) {
     throw new Error(`Invalid production configuration:\n- ${errors.join('\n- ')}`);
   }

@@ -6,6 +6,7 @@ process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'penny-tests-only-secret';
 process.env.PASSWORD_RESET_EXPOSE_TOKEN = 'true';
 process.env.PASSWORD_RESET_RATE_LIMIT_MAX = '8';
+process.env.WORKER_HEARTBEAT_MAX_AGE_MS = '60000';
 process.env.ALLOWED_ORIGINS = 'https://trusted.penny.test';
 
 let request;
@@ -20,6 +21,7 @@ let budgetPeriodForMonth;
 let calendarMonthPeriod;
 let currentBudgetPeriod;
 let recentCalendarMonths;
+let PostgresRateLimitStore;
 let primary;
 let secondary;
 let validResetToken;
@@ -71,6 +73,7 @@ before(async () => {
   ({ getNextRunDate, processDueRecurring } = await import('../src/services/recurringService.js'));
   ({ buildBudgetAlert } = await import('../src/routes/alerts.js'));
   ({ hashResetToken, mayExposeResetToken } = await import('../src/services/passwordResetService.js'));
+  ({ PostgresRateLimitStore } = await import('../src/lib/postgresRateLimitStore.js'));
   ({
     budgetPeriodForMonth,
     calendarMonthPeriod,
@@ -230,21 +233,44 @@ test('rejects category deletion when financial records reference it', async () =
   }
 });
 
-test('reports database health and applies browser security policy', async () => {
-  const health = await request(app).get('/api/health');
-  assert.equal(health.status, 200, health.text);
-  assert.equal(health.body.database, 'ready');
-  assert.match(health.headers['content-security-policy'], /default-src 'self'/);
-  assert.equal(health.headers['x-content-type-options'], 'nosniff');
+test('reports liveness and worker-aware readiness with browser security policy', async () => {
+  await pool.query('DELETE FROM worker_heartbeats');
+
+  const liveness = await request(app).get('/api/health/live');
+  assert.equal(liveness.status, 200, liveness.text);
+  assert.equal(liveness.body.ok, true);
+  assert.match(liveness.headers['content-security-policy'], /default-src 'self'/);
+  assert.equal(liveness.headers['x-content-type-options'], 'nosniff');
+
+  const missing = await request(app).get('/api/health');
+  assert.equal(missing.status, 503, missing.text);
+  assert.equal(missing.body.database, 'ready');
+  assert.equal(missing.body.worker.status, 'missing');
+
+  await pool.query(
+    `INSERT INTO worker_heartbeats (worker_name, last_started_at, last_success_at, updated_at)
+     VALUES ('recurring-transactions', now(), now(), now())`
+  );
+  const ready = await request(app).get('/api/health');
+  assert.equal(ready.status, 200, ready.text);
+  assert.equal(ready.body.worker.status, 'ready');
+
+  await pool.query(
+    'UPDATE worker_heartbeats SET updated_at = $1 WHERE worker_name = $2',
+    [new Date(Date.now() - 120_000), 'recurring-transactions']
+  );
+  const stale = await request(app).get('/api/health');
+  assert.equal(stale.status, 503, stale.text);
+  assert.equal(stale.body.worker.status, 'stale');
 
   const rejectedOrigin = await request(app)
-    .get('/api/health')
+    .get('/api/health/live')
     .set('Origin', 'https://untrusted.example.com');
   assert.equal(rejectedOrigin.status, 403, rejectedOrigin.text);
   assert.equal(rejectedOrigin.body.error, 'Origin is not allowed by CORS');
 
   const trustedOrigin = await request(app)
-    .get('/api/health')
+    .get('/api/health/live')
     .set('Origin', 'https://trusted.penny.test');
   assert.equal(trustedOrigin.headers['access-control-allow-credentials'], 'true');
 });
@@ -298,6 +324,21 @@ test('calculates reset-day budget periods and clamps shorter months', () => {
     start: '2024-02-29',
     end: '2024-03-31'
   });
+});
+
+test('shares authentication rate limits across API instances', async () => {
+  const firstInstance = new PostgresRateLimitStore('shared-store-test');
+  const secondInstance = new PostgresRateLimitStore('shared-store-test');
+  firstInstance.init({ windowMs: 60_000 });
+  secondInstance.init({ windowMs: 60_000 });
+
+  await firstInstance.resetKey('198.51.100.10');
+  const first = await firstInstance.increment('198.51.100.10');
+  const second = await secondInstance.increment('198.51.100.10');
+
+  assert.equal(first.totalHits, 1);
+  assert.equal(second.totalHits, 2);
+  assert.ok(second.resetTime > new Date());
 });
 
 test('returns a JSON 404 for unknown API endpoints', async () => {
@@ -1189,18 +1230,40 @@ test('calculates current-month income, expenses, cash flow, and category spend',
   assert.ok(categorySpend.body.some((row) => Number(row.total) >= 85));
 });
 
-test('calculates budget progress and ranks current-month expense merchants', async () => {
-  const budgetProgress = await authenticated('get', '/api/analytics/budget-progress', primary.cookie);
-  assert.equal(budgetProgress.status, 200, budgetProgress.text);
-  assert.ok(budgetProgress.body.some((row) => (
-    Number(row.limit_amount) === 100 && Number(row.spent) >= 85
-  )), JSON.stringify(budgetProgress.body));
+test('calculates budget progress and top merchants with an isolated fixed clock', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: new Date('2026-06-20T12:00:00Z') });
+  try {
+    const isolated = await register('Fixed Clock User', 'fixed-clock@example.com');
+    const profile = await authenticated('patch', '/api/profile', isolated.cookie)
+      .send({ timezone: 'UTC', budgetResetDay: 15 });
+    assert.equal(profile.status, 200, profile.text);
 
-  const topMerchants = await authenticated('get', '/api/analytics/top-merchants', primary.cookie);
-  assert.equal(topMerchants.status, 200, topMerchants.text);
-  assert.ok(topMerchants.body.some((row) => (
-    row.merchant === 'Budget test' && Number(row.total) >= 85
-  )), JSON.stringify(topMerchants.body));
+    const categories = await authenticated('get', '/api/categories', isolated.cookie);
+    const categoryId = categories.body.find((category) => category.type === 'expense').id;
+    const budget = await authenticated('post', '/api/budgets', isolated.cookie)
+      .send({ category_id: categoryId, month: '2026-06', monthly_limit: 100 });
+    assert.equal(budget.status, 201, budget.text);
+
+    await pool.query(
+      `INSERT INTO transactions (user_id, category_id, type, merchant, amount, transaction_date)
+       VALUES ($1, $2, 'expense', 'Fixed clock budget', 85, '2026-06-20')`,
+      [isolated.user.id, categoryId]
+    );
+
+    const progress = await authenticated('get', '/api/analytics/budget-progress', isolated.cookie);
+    assert.equal(progress.status, 200, progress.text);
+    assert.ok(progress.body.some((row) => (
+      Number(row.limit_amount) === 100 && Number(row.spent) === 85
+    )), JSON.stringify(progress.body));
+
+    const merchants = await authenticated('get', '/api/analytics/top-merchants', isolated.cookie);
+    assert.equal(merchants.status, 200, merchants.text);
+    assert.ok(merchants.body.some((row) => (
+      row.merchant === 'Fixed clock budget' && Number(row.total) === 85
+    )), JSON.stringify(merchants.body));
+  } finally {
+    context.mock.timers.reset();
+  }
 });
 
 test('rate limits repeated password-reset requests', async () => {
@@ -1221,4 +1284,26 @@ test('rate limits repeated password-reset requests', async () => {
     limitedResponse.body.error,
     'Too many password reset requests. Please try again later.'
   );
+});
+
+test('rate limits login and registration attempts through the shared store', async () => {
+  await pool.query('DELETE FROM rate_limit_windows');
+  let loginResponse;
+  for (let attempt = 0; attempt <= 10; attempt += 1) {
+    loginResponse = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'unknown@example.com', password: 'StrongPass123!' });
+  }
+  assert.equal(loginResponse.status, 429, loginResponse.text);
+  assert.equal(loginResponse.body.error, 'Too many login attempts. Please try again later.');
+
+  await pool.query('DELETE FROM rate_limit_windows');
+  let registerResponse;
+  for (let attempt = 0; attempt <= 5; attempt += 1) {
+    registerResponse = await request(app)
+      .post('/api/auth/register')
+      .send({});
+  }
+  assert.equal(registerResponse.status, 429, registerResponse.text);
+  assert.equal(registerResponse.body.error, 'Too many registration attempts. Please try again later.');
 });

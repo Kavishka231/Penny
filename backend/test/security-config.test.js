@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mayExposeResetToken } from '../src/services/passwordResetService.js';
 import { validateProductionConfig } from '../src/config.js';
+import { trustedRequestOrigin } from '../src/middleware/auth.js';
 
 const requiredProductionEnv = {
   NODE_ENV: 'production',
@@ -46,5 +47,38 @@ test('production validation rejects reset-token exposure', () => {
 
   withEnvironment(requiredProductionEnv, () => {
     assert.doesNotThrow(() => validateProductionConfig());
+  });
+});
+
+test('trusts only explicitly configured request origins', () => {
+  withEnvironment({
+    ALLOWED_ORIGINS: 'https://trusted.penny.test',
+    APP_BASE_URL: 'https://host-header.example.test'
+  }, () => {
+    const request = {
+      protocol: 'https',
+      get: (name) => name === 'origin'
+        ? 'https://host-header.example.test'
+        : 'host-header.example.test'
+    };
+
+    assert.equal(trustedRequestOrigin(request), false);
+    request.get = (name) => name === 'origin'
+      ? 'https://trusted.penny.test'
+      : 'attacker-controlled.example.test';
+    assert.equal(trustedRequestOrigin(request), true);
+  });
+});
+
+test('production validation rejects invalid reliability limits', () => {
+  withEnvironment({
+    ...requiredProductionEnv,
+    AUTH_LOGIN_RATE_LIMIT_MAX: '0',
+    WORKER_HEARTBEAT_MAX_AGE_MS: 'not-a-number'
+  }, () => {
+    assert.throws(
+      () => validateProductionConfig(),
+      /AUTH_LOGIN_RATE_LIMIT_MAX must be a positive integer.*WORKER_HEARTBEAT_MAX_AGE_MS/s
+    );
   });
 });

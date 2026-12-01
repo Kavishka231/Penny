@@ -84,6 +84,7 @@ before(async () => {
   await new Promise((resolve) => httpServer.once('listening', resolve));
   baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
   process.env.APP_BASE_URL = baseUrl;
+  process.env.ALLOWED_ORIGINS = baseUrl;
 
   browser = await chromium.launch({
     ...(browserPath ? { executablePath: browserPath } : {}),
