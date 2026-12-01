@@ -36,7 +36,8 @@ function sessionFromResponse(response) {
   return { cookie, refreshCookie };
 }
 
-const currentDate = new Date().toISOString().slice(0, 10);
+const testNow = new Date();
+const currentDate = testNow.toISOString().slice(0, 10);
 const currentMonth = `${currentDate.slice(0, 7)}-01`;
 
 function dateString(value) {
@@ -1189,18 +1190,39 @@ test('calculates current-month income, expenses, cash flow, and category spend',
   assert.ok(categorySpend.body.some((row) => Number(row.total) >= 85));
 });
 
-test('calculates budget progress and ranks current-month expense merchants', async () => {
-  const budgetProgress = await authenticated('get', '/api/analytics/budget-progress', primary.cookie);
-  assert.equal(budgetProgress.status, 200, budgetProgress.text);
-  assert.ok(budgetProgress.body.some((row) => (
-    Number(row.limit_amount) === 100 && Number(row.spent) >= 85
-  )), JSON.stringify(budgetProgress.body));
+test('calculates budget progress and ranks current-month expense merchants', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: testNow });
+  const profile = await authenticated('get', '/api/profile', primary.cookie);
+  assert.equal(profile.status, 200, profile.text);
 
-  const topMerchants = await authenticated('get', '/api/analytics/top-merchants', primary.cookie);
-  assert.equal(topMerchants.status, 200, topMerchants.text);
-  assert.ok(topMerchants.body.some((row) => (
-    row.merchant === 'Budget test' && Number(row.total) >= 85
-  )), JSON.stringify(topMerchants.body));
+  const isolated = await authenticated('patch', '/api/profile', primary.cookie)
+    .send({ timezone: 'UTC', budgetResetDay: 1 });
+  assert.equal(isolated.status, 200, isolated.text);
+
+  try {
+    const budgetProgress = await authenticated(
+      'get',
+      '/api/analytics/budget-progress',
+      primary.cookie
+    );
+    assert.equal(budgetProgress.status, 200, budgetProgress.text);
+    assert.ok(budgetProgress.body.some((row) => (
+      Number(row.limit_amount) === 100 && Number(row.spent) >= 85
+    )), JSON.stringify(budgetProgress.body));
+
+    const topMerchants = await authenticated('get', '/api/analytics/top-merchants', primary.cookie);
+    assert.equal(topMerchants.status, 200, topMerchants.text);
+    assert.ok(topMerchants.body.some((row) => (
+      row.merchant === 'Budget test' && Number(row.total) >= 85
+    )), JSON.stringify(topMerchants.body));
+  } finally {
+    const restored = await authenticated('patch', '/api/profile', primary.cookie)
+      .send({
+        timezone: profile.body.timezone,
+        budgetResetDay: profile.body.budget_reset_day
+      });
+    assert.equal(restored.status, 200, restored.text);
+  }
 });
 
 test('rate limits repeated password-reset requests', async () => {
