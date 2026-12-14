@@ -9,6 +9,11 @@ function enabled(value) {
   return ['1', 'true', 'yes'].includes(String(value || '').toLowerCase());
 }
 
+function validInteger(value, minimum) {
+  if (value === undefined || value === '') return true;
+  return /^\d+$/.test(value) && Number(value) >= minimum;
+}
+
 export function allowedOrigins() {
   return String(process.env.ALLOWED_ORIGINS || '')
     .split(',')
@@ -26,6 +31,33 @@ export function validateProductionConfig() {
   }
   if (!process.env.DATABASE_URL && !(process.env.PGHOST && process.env.PGUSER && process.env.PGPASSWORD)) {
     errors.push('DATABASE_URL or PGHOST/PGUSER/PGPASSWORD must be configured');
+  }
+  if (process.env.DATABASE_URL) {
+    if (!enabled(process.env.DATABASE_SSL)) {
+      errors.push('DATABASE_SSL must be true when DATABASE_URL is configured in production');
+    }
+    if (process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false') {
+      errors.push('DATABASE_SSL_REJECT_UNAUTHORIZED must not be false in production');
+    }
+    if (!process.env.DATABASE_SSL_CA_FILE) {
+      errors.push('DATABASE_SSL_CA_FILE must reference a trusted CA bundle when DATABASE_URL is configured');
+    }
+  }
+  const poolSettings = [
+    ['DATABASE_POOL_MAX', 1],
+    ['DATABASE_POOL_MIN', 0],
+    ['DATABASE_POOL_IDLE_TIMEOUT_MS', 0],
+    ['DATABASE_POOL_CONNECTION_TIMEOUT_MS', 1]
+  ];
+  for (const [name, minimum] of poolSettings) {
+    if (!validInteger(process.env[name], minimum)) {
+      errors.push(`${name} must be an integer greater than or equal to ${minimum}`);
+    }
+  }
+  if (validInteger(process.env.DATABASE_POOL_MAX, 1)
+      && validInteger(process.env.DATABASE_POOL_MIN, 0)
+      && Number(process.env.DATABASE_POOL_MIN || 0) > Number(process.env.DATABASE_POOL_MAX || 10)) {
+    errors.push('DATABASE_POOL_MIN must not exceed DATABASE_POOL_MAX');
   }
   const origins = allowedOrigins();
   if (!origins.length) {

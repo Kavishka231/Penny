@@ -1,0 +1,64 @@
+x-environment: &environment
+  NODE_ENV: production
+  PORT: 3000
+  DATABASE_URL: ${DATABASE_URL:?Set the external PostgreSQL connection URL}
+  DATABASE_SSL: "true"
+  DATABASE_SSL_REJECT_UNAUTHORIZED: "true"
+  DATABASE_SSL_CA_FILE: /run/secrets/rds-ca.pem
+  DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+  DATABASE_POOL_MIN: ${DATABASE_POOL_MIN:-0}
+  DATABASE_POOL_IDLE_TIMEOUT_MS: ${DATABASE_POOL_IDLE_TIMEOUT_MS:-30000}
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${DATABASE_POOL_CONNECTION_TIMEOUT_MS:-10000}
+  JWT_SECRET: ${JWT_SECRET:?Set a unique JWT_SECRET of at least 32 characters}
+  APP_BASE_URL: ${APP_BASE_URL:?Set the public HTTPS application URL}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set trusted HTTPS origins}
+  TRUST_PROXY: ${TRUST_PROXY:-true}
+  FORCE_HTTPS: ${FORCE_HTTPS:-true}
+  PASSWORD_RESET_EXPOSE_TOKEN: "false"
+  PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:?Set the password-reset sender}
+  SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD}
+
+x-runtime: &runtime
+  image: ${PENNY_IMAGE:?Set an immutable Penny image tag or digest}
+  user: node
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - type: bind
+      source: ${RDS_CA_BUNDLE_PATH:?Set the host path to the AWS RDS CA bundle}
+      target: /run/secrets/rds-ca.pem
+      read_only: true
+  stop_grace_period: 15s
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *runtime
+    environment: *environment
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  worker:
+    <<: *runtime
+    command: ["node", "src/workers/recurringWorker.js"]
+    environment:
+      <<: *environment
+      RECURRING_WORKER_INTERVAL_MS: ${RECURRING_WORKER_INTERVAL_MS:-60000}
+      RECURRING_WORKER_MAX_ITEMS: ${RECURRING_WORKER_MAX_ITEMS:-100}
+      WORKER_NAME: ${WORKER_NAME:-recurring-transactions}
+    healthcheck:
+      disable: true

@@ -28,18 +28,19 @@ Technology Stack
 
 Production Setup
 
-1.	Copy the production environment template and configure the required values:
+1.	Copy the production environment template and configure the required values. Keep the file outside source control:
 cp .env.production.example .env
-2.	Configure a trusted reverse proxy or load balancer to handle HTTPS and forward the X-Forwarded-Proto header. Set TRUST_PROXY=true and FORCE_HTTPS=true.
-3.	Build and start PostgreSQL and the API:
-docker compose up -d --build postgres api
-4.	Enable automatic daily PostgreSQL backups:
-docker compose --profile backup up -d backup
+2.	Install the current AWS RDS CA bundle on the Docker host and set RDS_CA_BUNDLE_PATH to its absolute path.
+3.	Set DATABASE_URL to the RDS PostgreSQL endpoint and set PENNY_IMAGE to the immutable tag or digest published by CI.
+4.	Configure a trusted load balancer or reverse proxy to handle HTTPS and forward X-Forwarded-Proto.
+5.	Start the independently scalable API and recurring worker:
+docker compose --env-file .env -f docker-compose.production.yml up -d
 
 The API automatically applies pending database migrations from backend/migrations/ before accepting requests. Each migration is checksum-verified to detect unexpected changes to previously applied migrations.
 Migrations can also be applied manually by running npm run migrate from the backend/ directory.
-Database backups are stored in the postgres-backups Docker volume and retained according to the configured retention period. For additional protection, backups should be copied to separate encrypted storage, and restoration should be tested periodically using pg_restore.
-The Docker Compose configuration requires database credentials, a JWT secret, the public application URL, trusted origins, and SMTP settings through environment variables. The production API also serves the frontend from the same application image.
+Use automated RDS backups and snapshots with a tested restore procedure. The production Compose configuration does not run PostgreSQL locally.
+The production Compose configuration requires the database URL, a verified RDS CA bundle, a JWT secret, the public application URL, trusted origins, and SMTP settings. The production API also serves the frontend from the same application image.
+DATABASE_POOL_MAX is applied per API or worker container, so size it against the RDS connection limit and the maximum number of replicas.
 Authenticated sessions use a 15-minute access cookie and a database-backed refresh credential that rotates during use and has a fixed 14-day lifetime. Logging out or resetting a password immediately revokes server-side sessions. Refresh credentials are stored as SHA-256 hashes rather than plaintext values.
 
 CSV Import Format
@@ -96,7 +97,8 @@ backend/             Express API and route modules
 backend/migrations/  Ordered production database migrations
 database/schema.sql  In-memory test database bootstrap snapshot
 frontend/            Static HTML, CSS and JavaScript app
-docker-compose.yml   API and PostgreSQL services
+docker-compose.yml   Local API, worker, and PostgreSQL services
+docker-compose.production.yml  Production API and worker with external PostgreSQL
 scripts/             Operational backup tooling
 
 ## Runtime and Worker Architecture
@@ -115,13 +117,17 @@ npm run test:browser
 docker compose up --build
 ```
 
-Production must set `NODE_ENV=production`,
-`PASSWORD_RESET_EXPOSE_TOKEN=false`, a trusted HTTPS `APP_BASE_URL`, SMTP
-credentials, and a unique JWT secret. Start the API and worker together:
+Production must set `NODE_ENV=production`, `PASSWORD_RESET_EXPOSE_TOKEN=false`,
+a trusted HTTPS `APP_BASE_URL`, SMTP credentials, a unique JWT secret, and an
+external `DATABASE_URL`. TLS certificate verification is mandatory for
+`DATABASE_URL`; mount the AWS RDS CA bundle named by `RDS_CA_BUNDLE_PATH`.
+Start the API and worker together:
 
 ```bash
-docker compose up -d --build postgres api worker
+docker compose --env-file .env -f docker-compose.production.yml up -d
 ```
 
-Use `docker compose --profile backup up -d backup` for scheduled PostgreSQL
-backups. The worker heartbeat is included in `/api/health` when available.
+The API image has a Docker health check and both processes handle SIGTERM before
+the 15-second Compose shutdown deadline. The worker health check is disabled
+because it does not expose HTTP; its database heartbeat is included in
+`/api/health` when available.

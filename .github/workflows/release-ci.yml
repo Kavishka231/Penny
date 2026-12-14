@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.14-alpine3.24@sha256:e013e867e712fec275706a6c51c966f0bb0c93cfa8f51000f85a15f9865a28cb
         env:
           POSTGRES_DB: penny_ci
           POSTGRES_USER: penny_ci
@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.23.0
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -69,12 +69,47 @@ jobs:
 
       - name: Validate production image
         working-directory: .
-        run: docker build -f backend/Dockerfile .
+        run: docker build -t penny:ci -f backend/Dockerfile .
 
-      - name: Validate Compose configuration
+      - name: Validate container health and graceful shutdown
+        working-directory: .
+        run: |
+          docker run --detach --name penny-ci-api --network host \
+            --env NODE_ENV=production \
+            --env PGHOST=127.0.0.1 \
+            --env PGPORT=5432 \
+            --env PGDATABASE=penny_ci \
+            --env PGUSER=penny_ci \
+            --env PGPASSWORD=penny_ci_password \
+            --env JWT_SECRET=ci-jwt-secret-that-is-long-enough-for-tests \
+            --env APP_BASE_URL=https://ci.example.test \
+            --env ALLOWED_ORIGINS=https://ci.example.test \
+            --env FORCE_HTTPS=false \
+            --env PASSWORD_RESET_EXPOSE_TOKEN=false \
+            --env PASSWORD_RESET_FROM=no-reply@ci.example.test \
+            --env SMTP_HOST=smtp.example.test \
+            --env SMTP_USER=ci-user \
+            --env SMTP_PASSWORD=ci-password \
+            penny:ci
+          trap 'docker rm --force penny-ci-api >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect --format '{{.Config.User}}' penny-ci-api)" = node
+          for attempt in $(seq 1 20); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' penny-ci-api)"
+            if [ "$status" = healthy ]; then break; fi
+            if [ "$status" = unhealthy ]; then docker logs penny-ci-api; exit 1; fi
+            sleep 3
+          done
+          test "$(docker inspect --format '{{.State.Health.Status}}' penny-ci-api)" = healthy
+          docker stop --time 15 penny-ci-api
+          test "$(docker inspect --format '{{.State.ExitCode}}' penny-ci-api)" = 0
+
+      - name: Validate Compose configurations
         working-directory: .
         env:
           POSTGRES_PASSWORD: ci-password
+          PENNY_IMAGE: penny:ci
+          DATABASE_URL: postgres://penny:ci-password@db.example.test:5432/penny
+          RDS_CA_BUNDLE_PATH: /tmp/rds-ca.pem
           JWT_SECRET: ci-jwt-secret-that-is-long-enough-for-tests
           APP_BASE_URL: https://ci.example.test
           ALLOWED_ORIGINS: https://ci.example.test
@@ -82,4 +117,6 @@ jobs:
           SMTP_HOST: smtp.example.test
           SMTP_USER: ci-user
           SMTP_PASSWORD: ci-password
-        run: docker compose config --quiet
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.production.yml config --quiet
