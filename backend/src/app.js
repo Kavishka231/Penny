@@ -15,6 +15,7 @@ import profileRoutes from './routes/profile.js';
 import recurringRoutes from './routes/recurring.js';
 import { allowedOrigins, enabled } from './config.js';
 import { query } from './db.js';
+import { workerHeartbeatHealth } from './lib/workerHealth.js';
 
 const app = express();
 const __filename = fileURLToPath(import.meta.url);
@@ -24,13 +25,12 @@ const publicDir = process.env.FRONTEND_DIR
   : path.resolve(__dirname, '..', 'public');
 
 const production = process.env.NODE_ENV === 'production';
-const origins = allowedOrigins();
 if (process.env.TRUST_PROXY) {
   app.set('trust proxy', process.env.TRUST_PROXY === 'true');
 }
 if (production && enabled(process.env.FORCE_HTTPS)) {
   app.use((req, res, next) => {
-    if (req.secure || req.path === '/api/health') return next();
+    if (req.secure || req.path.startsWith('/api/health')) return next();
     return res.redirect(308, `https://${req.get('host')}${req.originalUrl}`);
   });
 }
@@ -58,6 +58,7 @@ app.use(helmet({
 app.use(cors({
   credentials: true,
   origin(origin, callback) {
+    const origins = allowedOrigins();
     if (!origin || (!production && !origins.length) || origins.includes(origin)) {
       return callback(null, true);
     }
@@ -71,20 +72,26 @@ app.use(cors({
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
+app.get('/api/health/live', (_req, res) => {
+  res.json({ ok: true, name: 'Penny API' });
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1');
-    const worker = await query(
+    const workerResult = await query(
       `SELECT worker_name, last_success_at, last_error_at, updated_at
        FROM worker_heartbeats
        WHERE worker_name = $1`,
       [process.env.WORKER_NAME || 'recurring-transactions']
     );
-    res.json({
-      ok: true,
+    const worker = workerHeartbeatHealth(workerResult.rows[0]);
+    const ready = worker.status === 'ready';
+    res.status(ready ? 200 : 503).json({
+      ok: ready,
       name: 'Penny API',
       database: 'ready',
-      worker: worker.rows[0] || null
+      worker
     });
   } catch (_error) {
     res.status(503).json({ ok: false, name: 'Penny API', database: 'unavailable' });

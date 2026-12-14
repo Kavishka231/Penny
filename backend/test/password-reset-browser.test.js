@@ -73,6 +73,7 @@ test('delivers and consumes a one-time password-reset link through SMTP and the 
   const httpAddress = httpServer.address();
   const baseUrl = `http://127.0.0.1:${httpAddress.port}`;
   process.env.APP_BASE_URL = baseUrl;
+  process.env.ALLOWED_ORIGINS = baseUrl;
 
   const browser = await chromium.launch({
     ...(browserPath ? { executablePath: browserPath } : {}),

@@ -29,8 +29,30 @@ import {
   revokeSession,
   rotateSession,
 } from '../services/sessionService.js';
+import { PostgresRateLimitStore } from '../lib/postgresRateLimitStore.js';
 
 const router = express.Router();
+function sharedRateLimiter({ prefix, limit, message }) {
+  return rateLimit({
+    windowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
+    limit,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: message },
+    store: new PostgresRateLimitStore(prefix)
+  });
+}
+
+const registerLimiter = sharedRateLimiter({
+  prefix: 'register',
+  limit: Number(process.env.AUTH_REGISTER_RATE_LIMIT_MAX || 5),
+  message: 'Too many registration attempts. Please try again later.'
+});
+const loginLimiter = sharedRateLimiter({
+  prefix: 'login',
+  limit: Number(process.env.AUTH_LOGIN_RATE_LIMIT_MAX || 10),
+  message: 'Too many login attempts. Please try again later.'
+});
 const resetRequestLimiter = rateLimit({
   windowMs: Number(process.env.PASSWORD_RESET_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
   limit: Number(process.env.PASSWORD_RESET_RATE_LIMIT_MAX || 5),
@@ -46,7 +68,7 @@ async function sendSession(res, user, status = 200) {
   return res.status(status).json({ user, csrfToken: session.csrfToken });
 }
 
-router.post('/register', validate(registerSchema), async (req, res, next) => {
+router.post('/register', registerLimiter, validate(registerSchema), async (req, res, next) => {
   try {
     const { name, email, password } = req.body;
     if (!name || !email || !password || password.length < 8) {
@@ -79,7 +101,7 @@ router.post('/register', validate(registerSchema), async (req, res, next) => {
   }
 });
 
-router.post('/login', validate(loginSchema), async (req, res, next) => {
+router.post('/login', loginLimiter, validate(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body;
     const result = await query(
